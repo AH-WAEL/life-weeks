@@ -6,6 +6,13 @@
 const CODE = "";
 const APP_URL = "https://ah-wael.github.io/life-weeks/";
 
+// Reminders: [hour, minute] in 24h time. Set any of them to null to turn it off.
+const REMIND = {
+  morning: [8, 30],  // recap of yesterday and your streak
+  evening: [21, 30], // only if nothing is logged today
+  weekly: [21, 0],   // on the last day of each week
+};
+
 // ---------- helpers ----------
 const pad = n => String(n).padStart(2, "0");
 const iso = d => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
@@ -82,6 +89,51 @@ function text(stack, str, size, color, bold) {
   return t;
 }
 
+// ---------- reminders ----------
+function streakFrom(days, d) { let n = 0; while (n < 70 && (days[d] || 0) >= 0.5) { n++; d = addD(d, -1); } return n; }
+async function schedule(id, when, title, body, action) {
+  const n = new Notification();
+  n.identifier = id; n.threadIdentifier = "life-weeks";
+  n.title = title; n.body = body; n.openURL = APP_URL; n.sound = "default";
+  if (action) n.addAction(action, APP_URL);
+  n.setTriggerDate(when);
+  await n.schedule();
+}
+async function reminders(sum, t, wk) {
+  const days = sum.days || {}, now = new Date();
+  const at = (ds, hm) => { const d = parse(ds); d.setHours(hm[0], hm[1], 0, 0); return d; };
+  try {
+    if (REMIND.morning) {
+      let when = at(t, REMIND.morning); if (when <= now) when = at(addD(t, 1), REMIND.morning);
+      const y = addD(iso(when), -1), s = days[y], st = streakFrom(days, y);
+      const open = s == null && y >= t; // that day isn't over yet, so don't judge it
+      const title = open ? "Good morning" : s == null ? "Yesterday wasn't logged" : "Yesterday: " + pct(s);
+      const body = open ? "Check yesterday's score and set up today." : s == null ? "You can still fill it in. Open the app and go back a day."
+        : st > 1 ? st + "-day streak. Keep it going today." : s >= 0.5 ? "Good start. Do it again today." : "New day, clean slate.";
+      await schedule("lw-morning", when, title, body);
+    } else await Notification.removePending(["lw-morning"]);
+
+    if (REMIND.evening) {
+      const when = at(t, REMIND.evening), logged = (days[t] || 0) > 0 || (sum.today === t && sum.prayer && sum.prayer.v.some(x => x > 0));
+      if (!logged && when > now) {
+        const st = streakFrom(days, addD(t, -1));
+        await schedule("lw-evening", when, "Log today", st > 1 ? "Don't break your " + st + "-day streak. Takes 20 seconds." : "Nothing logged yet today. Takes 20 seconds.", "Open tracker");
+      } else await Notification.removePending(["lw-evening"]);
+    } else await Notification.removePending(["lw-evening"]);
+
+    if (REMIND.weekly) {
+      let when = at(wk.e, REMIND.weekly);
+      if (when > now) {
+        const e = (sum.weeks || []).find(x => x.s === wk.s), f = e && e.f != null ? e.f : 0;
+        const hw = sum.today >= wk.s ? (sum.hw || []).filter(h => h.f != null).sort((a, b) => b.f - a.f) : [];
+        let body = "This week: " + pct(f) + ".";
+        if (hw.length > 1) body += " Best: " + hw[0].n + " " + pct(hw[0].f) + ". Needs work: " + hw[hw.length - 1].n + " " + pct(hw[hw.length - 1].f) + ".";
+        await schedule("lw-week", when, (wk.k ? "Week " + (wk.k.w + 1) : "Week") + " review", body);
+      }
+    } else await Notification.removePending(["lw-week"]);
+  } catch (e) { /* notifications are a bonus; never break the widget */ }
+}
+
 // ---------- build ----------
 async function build() {
   const fam = config.widgetFamily || "medium";
@@ -100,6 +152,7 @@ async function build() {
 
   const t = iso(new Date());
   const wk = weekOf(sum, t);
+  await reminders(sum, t, wk);
   const wEntry = (sum.weeks || []).find(x => x.s === wk.s);
   const weekScore = wEntry && wEntry.f != null ? wEntry.f : 0;
   const todayScore = (sum.days || {})[t] || 0;
@@ -131,6 +184,8 @@ async function build() {
   if (fam !== "small") {
     const hr = head.addStack(); hr.layoutVertically();
     text(hr, "Today " + pct(todayScore), 14, C.ink, true);
+    const st = streakFrom(sum.days || {}, (sum.days || {})[t] >= 0.5 ? t : addD(t, -1));
+    if (st > 0) text(hr, st + "-day streak", 12, C.mute);
     if (left != null) text(hr, fmtN(left) + " weeks left", 12, C.mute);
     if (sum.offline) text(hr, "offline", 11, C.mute);
   }
