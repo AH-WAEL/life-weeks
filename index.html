@@ -47,8 +47,8 @@ p{margin:0}
 small,.mute{color:var(--mute)}
 .pri{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
 .danger{color:#c4301d}
-.wrap{max-width:1180px;margin:0 auto;padding:0 max(4vw,16px)}
-header{padding-top:calc(env(safe-area-inset-top) + 16px)}
+.wrap{max-width:1180px;margin:0 auto;padding-left:max(4vw,16px,env(safe-area-inset-left));padding-right:max(4vw,16px,env(safe-area-inset-right))}
+header.wrap{padding-top:calc(env(safe-area-inset-top) + 16px)}
 .hrow1{display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap}
 .kpis{display:flex;gap:18px;flex-wrap:wrap}
 .kpis div{display:grid;line-height:1.15}.kpis small{font-size:13px}
@@ -87,9 +87,9 @@ main{margin-top:10px}
 .card{background:var(--card);border-radius:18px;padding:clamp(14px,2vw,20px);display:grid;gap:12px}
 .fab{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));z-index:5;min-height:58px;padding:0 26px;border-radius:999px;background:var(--now);color:#fff;border:0;font-weight:800;font-size:18px;box-shadow:0 8px 24px rgb(0 0 0/.25);white-space:nowrap}
 .fab small{color:#fff;opacity:.9;font-weight:600;margin-left:6px}
-.modal{position:fixed;inset:0;background:rgb(0 0 0/.45);display:grid;place-items:center;padding:16px;z-index:10}
+.modal{position:fixed;inset:0;background:rgb(0 0 0/.45);display:grid;place-items:center;padding:calc(16px + env(safe-area-inset-top)) 16px 16px;z-index:10}
 .sheet{background:var(--bg);color:var(--ink);border-radius:20px;width:min(640px,100%);max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow:auto;padding:18px 18px calc(18px + env(safe-area-inset-bottom));box-shadow:0 20px 60px rgb(0 0 0/.3);overscroll-behavior:contain}
-@media(max-width:640px){.modal{padding:0;place-items:end stretch}.sheet{border-radius:20px 20px 0 0;max-height:94vh;max-height:94dvh}}
+@media(max-width:640px){.modal{padding:0;place-items:end stretch}.sheet{border-radius:20px 20px 0 0;max-height:calc(100vh - env(safe-area-inset-top) - 16px);max-height:calc(100dvh - env(safe-area-inset-top) - 16px)}}
 .sh{display:flex;align-items:center;gap:8px;position:sticky;top:-18px;background:var(--bg);padding:6px 0 10px;margin-top:-6px;z-index:1}
 .sh .t{flex:1;display:grid;text-align:center;line-height:1.2}.sh .t b{font-size:20px}.sh .t small{font-size:14px}
 .ib{width:44px;padding:0;font-size:22px;flex:none}
@@ -374,10 +374,13 @@ async function pull(){
  catch(e){if(!nPend())setStatus(navigator.onLine===false?'Offline. Showing what is saved on this device.':'Could not reach your Sheet ('+e.message+').')}
  pulling=false;
 }
-function parseCode(s){s=String(s||'').trim();if(s.startsWith('LW1|')){const p=s.split('|');return{url:p[1]||'',key:p.slice(2).join('|')}}return null}
+function parseCode(s){s=String(s||'').replace(/\s+/g,'').replace(/^["']+|["']+$/g,'');if(s.startsWith('LW1|')){const p=s.split('|');return{url:p[1]||'',key:p.slice(2).join('|')}}return null}
 async function connect(url,key){
  const msg={set textContent(v){const e=$('#syncMsg');if(e)e.textContent=v;else setStatus(v)}};url=String(url||'').trim();key=String(key||'').trim();
- if(!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)){msg.textContent='The URL should start with https://script.google.com/ and end with /exec.';return}
+ url=url.replace(/[?#].*$/,'');
+ if(/\/dev$/.test(url)){msg.textContent='That is the test URL ending in /dev. Use the Web app URL from Deploy > Manage deployments, which ends in /exec.';return}
+ if(/\/edit$|\/home\/projects\//.test(url)){msg.textContent='That is the Apps Script editor link. You need the Web app URL shown after Deploy > New deployment. It ends in /exec.';return}
+ if(!/^https:\/\/script\.google(usercontent)?\.com\/.+\/exec$/.test(url)){msg.textContent='The URL should start with https://script.google.com/ and end with /exec.';return}
  if(!key){msg.textContent='Paste the key from the Apps Script log.';return}
  msg.textContent='Connecting…';
  const prev=cfg;cfg={url,key};
@@ -386,7 +389,7 @@ async function connect(url,key){
   sv('lw2.cfg',cfg);
   if(j.items&&j.items.profile){pend.p=0;rev=0;applyItems(j.items);msg.textContent='Connected. Loaded your data from the Sheet.'}
   else{applyItems(j.items);pend.p=++SEQ;for(const m of Object.values(M))for(const d of Object.keys(m.days))pend.d[d]={full:++SEQ,k:{}};msg.textContent='Connected. Uploading this device\'s data to the Sheet.'}
-  rev=+j.now||0;persist();renderAll();push();
+  rev=+j.now||0;persist();try{document.activeElement&&document.activeElement.blur()}catch(e){}renderAll();push();
  }catch(e){cfg=prev;msg.textContent=/key/i.test(e.message)?'The Sheet rejected that key. Copy it again from the Apps Script log.':'Could not connect ('+e.message+'). Check the URL ends with /exec and the deployment is set to "Anyone".'}
 }
 
@@ -555,11 +558,11 @@ function renderSync(){
  }else{
   box.innerHTML=`<h3>Sync with your Google Sheet</h3>
   <p class="mute">Right now everything is saved on this device only. Connect your Sheet to sync your laptop and iPhone and power the widget.</p>
-  <label class="f">Connection code (from your other device) <input id="cCode" placeholder="LW1|https://script.google.com/…" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-  <details><summary>First device? Use the URL and key instead</summary>
-   <div class="setg" style="margin-top:10px"><label class="f">Web app URL <input id="cUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label class="f">Key <input id="cKey" placeholder="from the Apps Script log" autocomplete="off" autocapitalize="off" spellcheck="false"></label></div>
-   <ol class="hint"><li>Make a Google Sheet, open Extensions, then Apps Script, and paste in Code.gs.</li><li>Run <code>setup</code> once and copy the key from the log.</li><li>Deploy as a web app: execute as Me, access Anyone. Copy the URL.</li></ol>
-  </details>
+  <div class="setg">
+   <label class="f">Web app URL, or a connection code from another device <input id="cCode" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+   <label class="f">Key (not needed with a connection code) <input id="cKey" placeholder="from the Apps Script execution log" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  </div>
+  <p class="hint">First device: paste the URL and the key. Every device after that: paste just the connection code that the first device shows here once it is connected.</p>
   <div class="fa"><button class="pri" data-act="connect">Connect</button></div><p class="hint" id="syncMsg">${esc(keep)}</p>`;
  }
 }
@@ -629,7 +632,13 @@ document.addEventListener('click',async e=>{
   case 'g-sadd':if(g){const inp=b.closest('.gc').querySelector('[name=st]'),t=inp.value.trim();if(t){g.steps.push({t:t.slice(0,80),x:false});inp.value='';touchProf();req()}}break;
   case 'g-done':if(g){g.done=g.done?null:today();touchProf();req()}break;
   case 'g-del':if(g&&sure(b,'Tap again to delete')){P.goals=P.goals.filter(x=>x!==g);touchProf();req()}break;
-  case 'connect':{const c=parseCode($('#cCode').value);if(c)connect(c.url,c.key);else if($('#cCode').value.trim())$('#syncMsg').textContent='That does not look like a connection code. It starts with LW1|';else connect($('#cUrl').value,$('#cKey').value);break}
+  case 'connect':{const raw=$('#cCode').value.trim().replace(/^["'\s]+|["'\s]+$/g,''),key=$('#cKey').value.trim().replace(/^["'\s]+|["'\s]+$/g,''),sm=t=>{$('#syncMsg').textContent=t};
+   const c=parseCode(raw);if(c){connect(c.url,c.key);break}
+   if(/^https?:\/\//i.test(raw)){if(!key){sm('Got the URL. Now paste the key from the Apps Script execution log into the Key box.');$('#cKey').focus();break}connect(raw,key);break}
+   if(!raw&&!key){sm('Paste your Web app URL and key, or a connection code from another device.');break}
+   if(!raw){sm('Paste the Web app URL (it ends in /exec) into the first box.');break}
+   if(/^[a-z0-9]{24,}$/i.test(raw)){sm('That looks like your key. Put it in the Key box, and put the Web app URL (ending in /exec) in the first box.');break}
+   sm('That is not a Web app URL or a connection code. The URL starts with https://script.google.com/ and ends with /exec.');break}
   case 'syncnow':$('#syncMsg').textContent='Syncing…';await push();await pull();$('#syncMsg').textContent='Synced '+clock();break;
   case 'copycode':{const i=$('#codeOut');try{await navigator.clipboard.writeText(i.value);$('#syncMsg').textContent='Copied. Paste it on your other device or in the widget script.'}catch(err){i.select();$('#syncMsg').textContent='Select the code above and copy it.'}break}
   case 'disconnect':if(sure(b,'Tap again: this device stops syncing')){if(nPend()){await push()}cfg=null;try{localStorage.removeItem('lw2.cfg')}catch(err){}rev=0;persist();renderAll();setStatus('This device is no longer syncing.')}break;
