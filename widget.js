@@ -4,9 +4,10 @@
 // Sizes: small, medium, and Lock Screen (rectangular, circular, inline).
 
 const CODE = "";
-const APP_URL = "https://ah-wael.github.io/life-weeks/";
+const APP_URL = "";
 
-// Reminders: [hour, minute] in 24h time. Set any of them to null to turn it off.
+// Reminders are set inside the app (Settings > Reminders, and in each habit).
+// These are only used until the app has saved its own settings.
 const REMIND = {
   morning: [8, 30],  // recap of yesterday and your streak
   evening: [21, 30], // only if nothing is logged today
@@ -91,20 +92,26 @@ function text(stack, str, size, color, bold) {
 
 // ---------- reminders ----------
 function streakFrom(days, d) { let n = 0; while (n < 70 && (days[d] || 0) >= 0.5) { n++; d = addD(d, -1); } return n; }
-async function schedule(id, when, title, body, action) {
+const LOG_URL = APP_URL + "#log";
+async function schedule(id, when, title, body, action, url) {
   const n = new Notification();
   n.identifier = id; n.threadIdentifier = "life-weeks";
-  n.title = title; n.body = body; n.openURL = APP_URL; n.sound = "default";
-  if (action) n.addAction(action, APP_URL);
+  n.title = title; n.body = body; n.openURL = url || APP_URL; n.sound = "default";
+  if (action) n.addAction(action, LOG_URL);
   n.setTriggerDate(when);
   await n.schedule();
 }
+const hmOf = (sum, k) => {
+  if (sum.notify && Object.prototype.hasOwnProperty.call(sum.notify, k)) { const v = sum.notify[k]; return v ? v.split(":").map(Number) : null; }
+  return REMIND[k];
+};
 async function reminders(sum, t, wk) {
   const days = sum.days || {}, now = new Date();
   const at = (ds, hm) => { const d = parse(ds); d.setHours(hm[0], hm[1], 0, 0); return d; };
+  const R = { morning: hmOf(sum, "morning"), evening: hmOf(sum, "evening"), weekly: hmOf(sum, "weekly") };
   try {
-    if (REMIND.morning) {
-      let when = at(t, REMIND.morning); if (when <= now) when = at(addD(t, 1), REMIND.morning);
+    if (R.morning) {
+      let when = at(t, R.morning); if (when <= now) when = at(addD(t, 1), R.morning);
       const y = addD(iso(when), -1), s = days[y], st = streakFrom(days, y);
       const open = s == null && y >= t; // that day isn't over yet, so don't judge it
       const title = open ? "Good morning" : s == null ? "Yesterday wasn't logged" : "Yesterday: " + pct(s);
@@ -113,16 +120,16 @@ async function reminders(sum, t, wk) {
       await schedule("lw-morning", when, title, body);
     } else await Notification.removePending(["lw-morning"]);
 
-    if (REMIND.evening) {
-      const when = at(t, REMIND.evening), logged = (days[t] || 0) > 0 || (sum.today === t && sum.prayer && sum.prayer.v.some(x => x > 0));
+    if (R.evening) {
+      const when = at(t, R.evening), logged = (days[t] || 0) > 0 || (sum.today === t && sum.prayer && sum.prayer.v.some(x => x > 0));
       if (!logged && when > now) {
         const st = streakFrom(days, addD(t, -1));
-        await schedule("lw-evening", when, "Log today", st > 1 ? "Don't break your " + st + "-day streak. Takes 20 seconds." : "Nothing logged yet today. Takes 20 seconds.", "Open tracker");
+        await schedule("lw-evening", when, "Log today", st > 1 ? "Don't break your " + st + "-day streak. Takes 20 seconds." : "Nothing logged yet today. Takes 20 seconds.", "Log now", LOG_URL);
       } else await Notification.removePending(["lw-evening"]);
     } else await Notification.removePending(["lw-evening"]);
 
-    if (REMIND.weekly) {
-      let when = at(wk.e, REMIND.weekly);
+    if (R.weekly) {
+      let when = at(wk.e, R.weekly);
       if (when > now) {
         const e = (sum.weeks || []).find(x => x.s === wk.s), f = e && e.f != null ? e.f : 0;
         const hw = sum.today >= wk.s ? (sum.hw || []).filter(h => h.f != null).sort((a, b) => b.f - a.f) : [];
@@ -132,6 +139,36 @@ async function reminders(sum, t, wk) {
       }
     } else await Notification.removePending(["lw-week"]);
   } catch (e) { /* notifications are a bonus; never break the widget */ }
+  try { await habitReminders(sum, t, now, at, wk); } catch (e) {}
+}
+
+// One reminder per habit, on the days you picked in the app. It is skipped when the
+// habit is already done today (or the weekly goal is already met), and it reminds
+// you not to miss twice when you missed yesterday.
+async function habitReminders(sum, t, now, at, wk) {
+  const rem = sum.rem || [], hs = sum.hs || {}, fresh = sum.today === t, want = [];
+  for (const r of rem) {
+    const hm = String(r.t || "20:00").split(":").map(Number);
+    for (const off of [0, 1]) {
+      const d = addD(t, off), wd = parse(d).getDay();
+      if (!(r.days || []).includes(wd)) continue;
+      const when = at(d, hm);
+      if (when <= now) continue;
+      const st = hs[r.id] || {};
+      if (fresh && r.period === "week" && st.w >= 1 && d <= wk.e) continue; // weekly goal already met this week
+      if (off === 0 && fresh && r.period === "day" && st.t >= 1) continue;     // already done today
+      let body = r.plan ? r.plan + "." : "";
+      if (off === 0 && fresh && r.period === "day" && st.y === 0) body = "Missed yesterday. Never miss twice. " + body;
+      if (off === 0 && fresh && r.type === "slots" && st.s != null) body = st.s + "/" + r.slots + " so far today. " + body;
+      if (r.tiny) body += (body ? " " : "") + "Even the 2-minute version counts: " + r.tiny.charAt(0).toLowerCase() + r.tiny.slice(1) + ".";
+      want.push({ id: "lw-h-" + r.id + "-" + d, when, title: r.n, body: body.trim() || "Time for " + r.n.toLowerCase() + "." });
+    }
+  }
+  const pending = await Notification.allPending();
+  const old = pending.map(n => n.identifier).filter(i => i && i.startsWith("lw-h-"));
+  if (old.length) await Notification.removePending(old);
+  want.sort((a, b) => a.when - b.when);
+  for (const w of want.slice(0, 40)) await schedule(w.id, w.when, w.title, w.body, "Log it", LOG_URL);
 }
 
 // ---------- build ----------
